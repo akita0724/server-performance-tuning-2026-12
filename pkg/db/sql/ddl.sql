@@ -49,6 +49,9 @@ CREATE TABLE IF NOT EXISTS `episodes` (
   PRIMARY KEY (`episodeID`)
 ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
+
+CREATE INDEX idx_episodes_season ON episodes (seasonID,  displayOrder);
+
 CREATE TABLE IF NOT EXISTS `viewingHistories` (
   `userID` varchar(256),
   `episodeID` varchar(256),
