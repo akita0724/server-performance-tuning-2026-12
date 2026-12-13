@@ -8,6 +8,7 @@ import (
 	"github.com/CyberAgentHack/server-performance-tuning-2026-12/pkg/external"
 	"github.com/CyberAgentHack/server-performance-tuning-2026-12/pkg/repository"
 	"github.com/aws/aws-xray-sdk-go/xray"
+	"golang.org/x/sync/errgroup"
 )
 
 type ListEpisodesRequest struct {
@@ -21,21 +22,6 @@ type ListEpisodesResponse struct {
 	Episodes entity.Episodes
 	Series   entity.SeriesMulti
 	Seasons  entity.Seasons
-}
-
-type asyncResult[T any] struct {
-	value T
-	err   error
-}
-
-// 非同期で呼び出すためのヘルパー関数
-func asyncCall[T any](call func(context.Context, []string) (T, error), ctx context.Context, ids []string) <-chan asyncResult[T] {
-	result := make(chan asyncResult[T], 1)
-	go func() {
-		value, err := call(ctx, ids)
-		result <- asyncResult[T]{value: value, err: err}
-	}()
-	return result
 }
 
 func (u *UsecaseImpl) ListEpisodes(ctx context.Context, req *ListEpisodesRequest) (*ListEpisodesResponse, error) {
@@ -54,9 +40,25 @@ func (u *UsecaseImpl) ListEpisodes(ctx context.Context, req *ListEpisodesRequest
 
 	// 外部APIへのreqを非同期で投げる
 	episodeIDs := episodes.IDs()
-	adsCh := asyncCall(u.external.ListAds, ctx, episodeIDs)
-	viewsCh := asyncCall(u.external.ListViews, ctx, episodeIDs)
-	recsCh := asyncCall(u.external.ListRecommendations, ctx, episodeIDs)
+	var g errgroup.Group
+	var ads []external.Ad
+	var views []external.View
+	var recs []external.Recommendation
+	g.Go(func() error {
+		var err error
+		ads, err = u.external.ListAds(ctx, episodeIDs)
+		return err
+	})
+	g.Go(func() error {
+		var err error
+		views, err = u.external.ListViews(ctx, episodeIDs)
+		return err
+	})
+	g.Go(func() error {
+		var err error
+		recs, err = u.external.ListRecommendations(ctx, episodeIDs)
+		return err
+	})
 
 	// Fetch series and seasons while the external requests are in flight.
 	seriesIDs := episodes.IDs()
@@ -79,19 +81,10 @@ func (u *UsecaseImpl) ListEpisodes(ctx context.Context, req *ListEpisodesRequest
 	}
 
 	// 外部APIのresを待つ
-	ads := <-adsCh
-	if ads.err != nil {
-		return nil, errcode.New(ads.err)
+	if err := g.Wait(); err != nil {
+		return nil, errcode.New(err)
 	}
-	views := <-viewsCh
-	if views.err != nil {
-		return nil, errcode.New(views.err)
-	}
-	recs := <-recsCh
-	if recs.err != nil {
-		return nil, errcode.New(recs.err)
-	}
-	external.MergeIntoEpisodes(episodes, ads.value, views.value, recs.value)
+	external.MergeIntoEpisodes(episodes, ads, views, recs)
 
 	_ = u.external.SendViewEvents(ctx, episodeIDs)
 
