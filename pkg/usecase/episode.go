@@ -2,6 +2,8 @@ package usecase
 
 import (
 	"context"
+	"fmt"
+	"time"
 
 	"github.com/CyberAgentHack/server-performance-tuning-2026-12/pkg/entity"
 	"github.com/CyberAgentHack/server-performance-tuning-2026-12/pkg/errcode"
@@ -33,6 +35,22 @@ func (u *UsecaseImpl) ListEpisodes(ctx context.Context, req *ListEpisodesRequest
 		Offset:   req.Offset,
 		SeasonID: req.SeasonID,
 	}
+
+	key := fmt.Sprintf("%v", req)
+	resp := &ListEpisodesResponse{}
+	hit, err := u.valkey.Get(ctx, key, resp)
+	if err != nil {
+		// キャッシュ取得に失敗した場合は、キャッシュを使わずにDBから取得する
+		fmt.Println("valkey.Get failed:", err)
+	}
+	if hit {
+		// ヒットしても閲覧履歴の送信は行う
+		go func() {
+			_ = u.external.SendViewEvents(context.WithoutCancel(ctx), resp.Episodes.IDs())
+		}()
+		return resp, nil
+	}
+
 	episodes, err := u.db.Episode.List(ctx, params)
 	if err != nil {
 		return nil, errcode.New(err)
@@ -90,11 +108,14 @@ func (u *UsecaseImpl) ListEpisodes(ctx context.Context, req *ListEpisodesRequest
 	}
 	external.MergeIntoEpisodes(episodes, ads, views, recs)
 
-	resp := &ListEpisodesResponse{
+	resp = &ListEpisodesResponse{
 		Episodes: episodes,
 		Series:   series,
 		Seasons:  seasons,
 	}
 	sanitizeListEpisodes(resp)
+
+	// キャッシュに保存する
+	u.valkey.Set(ctx, key, resp, time.Second*10)
 	return resp, nil
 }
