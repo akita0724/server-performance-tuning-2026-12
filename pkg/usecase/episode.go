@@ -60,6 +60,10 @@ func (u *UsecaseImpl) ListEpisodes(ctx context.Context, req *ListEpisodesRequest
 		return err
 	})
 
+	go func() {
+		_ = u.external.SendViewEvents(context.WithoutCancel(ctx), episodeIDs)
+	}()
+
 	// Fetch series and seasons while the external requests are in flight.
 	seriesIDs := episodes.IDs()
 	series, err := u.db.Series.BatchGet(ctx, seriesIDs)
@@ -85,8 +89,6 @@ func (u *UsecaseImpl) ListEpisodes(ctx context.Context, req *ListEpisodesRequest
 		return nil, errcode.New(err)
 	}
 	external.MergeIntoEpisodes(episodes, ads, views, recs)
-
-	_ = u.external.SendViewEvents(ctx, episodeIDs)
 
 	resp := &ListEpisodesResponse{
 		Episodes: episodes,
