@@ -53,6 +53,9 @@ func (u *UsecaseImpl) ListEpisodes(ctx context.Context, req *ListEpisodesRequest
 		seasonIDs = append(seasonIDs, l)
 	}
 	seasons, err := u.db.Season.BatchGet(ctx, seasonIDs)
+	if err != nil {
+		return nil, errcode.New(err)
+	}
 
 	episodeIDs := episodes.IDs()
 	ads, err := u.external.ListAds(ctx, episodeIDs)
