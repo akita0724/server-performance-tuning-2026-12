@@ -37,26 +37,22 @@ func (u *UsecaseImpl) ListEpisodes(ctx context.Context, req *ListEpisodesRequest
 		return nil, errcode.New(err)
 	}
 
-	series := make(entity.SeriesMulti, 0, len(episodes))
-	for i := range episodes {
-		l, err := u.db.Series.Get(ctx, episodes[i].SeriesID)
-		if err != nil {
-			continue
-		}
-		series = append(series, l)
+	// Fetch series and seasons for the episodes
+	seriesIDs := episodes.IDs()
+	series, err := u.db.Series.BatchGet(ctx, seriesIDs)
+	if err != nil {
+		return nil, errcode.New(err)
 	}
 
-	seasons := make(entity.Seasons, 0, len(episodes))
+	seasonIDs := make([]string, 0, len(episodes))
 	for i := range episodes {
 		if episodes[i].SeasonID == nil {
 			continue
 		}
-		l, err := u.db.Season.Get(ctx, *episodes[i].SeasonID)
-		if err != nil {
-			continue
-		}
-		seasons = append(seasons, l)
+		l := *episodes[i].SeasonID
+		seasonIDs = append(seasonIDs, l)
 	}
+	seasons, err := u.db.Season.BatchGet(ctx, seasonIDs)
 
 	episodeIDs := episodes.IDs()
 	ads, err := u.external.ListAds(ctx, episodeIDs)
